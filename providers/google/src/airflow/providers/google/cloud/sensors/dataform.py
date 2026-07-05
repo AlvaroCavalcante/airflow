@@ -20,10 +20,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from functools import cached_property
 from typing import TYPE_CHECKING
 
-from airflow.providers.common.compat.sdk import AirflowException, BaseSensorOperator
+from airflow.providers.common.compat.sdk import AirflowException, BaseSensorOperator, conf
 from airflow.providers.google.cloud.hooks.dataform import DataformHook
+from airflow.providers.google.cloud.triggers.dataform import DataformWorkflowInvocationStateTrigger
 
 if TYPE_CHECKING:
     from airflow.providers.common.compat.sdk import Context
@@ -51,6 +53,8 @@ class DataformWorkflowInvocationStateSensor(BaseSensorOperator):
         If set as a sequence, the identities from the list must grant
         Service Account Token Creator IAM role to the directly preceding identity, with first
         account from the list granting this role to the originating account (templated).
+    :param deferrable: If True, run the sensor in the deferrable mode.
+    :param poll_interval: Time (seconds) to wait between two consecutive calls to check the workflow.
     """
 
     template_fields: Sequence[str] = ("workflow_invocation_id",)
@@ -66,6 +70,8 @@ class DataformWorkflowInvocationStateSensor(BaseSensorOperator):
         failure_statuses: Iterable[int] | None = None,
         gcp_conn_id: str = "google_cloud_default",
         impersonation_chain: str | Sequence[str] | None = None,
+        deferrable: bool = conf.getboolean("operators", "default_deferrable", fallback=False),
+        poll_interval: int = 10,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
@@ -79,14 +85,10 @@ class DataformWorkflowInvocationStateSensor(BaseSensorOperator):
         self.region = region
         self.gcp_conn_id = gcp_conn_id
         self.impersonation_chain = impersonation_chain
-        self.hook: DataformHook | None = None
+        self.deferrable = deferrable
+        self.poll_interval = poll_interval
 
     def poke(self, context: Context) -> bool:
-        self.hook = DataformHook(
-            gcp_conn_id=self.gcp_conn_id,
-            impersonation_chain=self.impersonation_chain,
-        )
-
         workflow_invocation = self.hook.get_workflow_invocation(
             project_id=self.project_id,
             region=self.region,
@@ -103,6 +105,46 @@ class DataformWorkflowInvocationStateSensor(BaseSensorOperator):
                 raise AirflowException(message)
 
         return workflow_status in self.expected_statuses
+
+    def execute(self, context: Context) -> None:
+        """Airflow runs this method on the worker and defers using the trigger."""
+        if not self.deferrable:
+            super().execute(context)
+        elif not self.poke(context=context):
+            self.defer(
+                timeout=self.execution_timeout,
+                trigger=DataformWorkflowInvocationStateTrigger(
+                    project_id=self.project_id,
+                    region=self.region,
+                    repository_id=self.repository_id,
+                    workflow_invocation_id=self.workflow_invocation_id,
+                    expected_statuses=self.expected_statuses,
+                    failure_statuses=self.failure_statuses,
+                    gcp_conn_id=self.gcp_conn_id,
+                    poll_interval=self.poll_interval,
+                    impersonation_chain=self.impersonation_chain,
+                ),
+                method_name="execute_complete",
+            )
+
+    def execute_complete(self, context: Context, event: dict[str, str]) -> bool:
+        """
+        Execute this method when the task resumes its execution on the worker after deferral.
+
+        Returns True if the trigger returns an event with the success status, otherwise raises
+        an exception.
+        """
+        if event["status"] == "success":
+            self.log.info(event["message"])
+            return True
+        raise AirflowException(f"Sensor failed with the following message: {event['message']}")
+
+    @cached_property
+    def hook(self) -> DataformHook:
+        return DataformHook(
+            gcp_conn_id=self.gcp_conn_id,
+            impersonation_chain=self.impersonation_chain,
+        )
 
 
 class DataformWorkflowInvocationActionStateSensor(BaseSensorOperator):

@@ -18,8 +18,10 @@ from __future__ import annotations
 
 from unittest import mock
 
+import pytest
 from google.api_core.gapic_v1.method import DEFAULT
 
+from airflow.providers.common.compat.sdk import AirflowException, TaskDeferred
 from airflow.providers.google.cloud.operators.dataform import (
     DataformCancelWorkflowInvocationOperator,
     DataformCreateCompilationResultOperator,
@@ -37,6 +39,8 @@ from airflow.providers.google.cloud.operators.dataform import (
     DataformRemoveFileOperator,
     DataformWriteFileOperator,
 )
+
+from airflow.providers.google.cloud.triggers.dataform import DataformWorkflowInvocationStateTrigger
 
 HOOK_STR = "airflow.providers.google.cloud.operators.dataform.DataformHook"
 WORKFLOW_INVOCATION_STR = "airflow.providers.google.cloud.operators.dataform.WorkflowInvocation"
@@ -69,6 +73,15 @@ WORKFLOW_INVOCATION = {
     )
 }
 WORKFLOW_INVOCATION_ID = "test_workflow_invocation"
+
+
+def _mock_create_workflow_invocation_result(hook_mock):
+    hook_mock.return_value.create_workflow_invocation.return_value = mock.MagicMock(
+        name=(
+            f"projects/{PROJECT_ID}/locations/{REGION}/repositories/{REPOSITORY_ID}/"
+            f"workflowInvocations/{WORKFLOW_INVOCATION_ID}"
+        )
+    )
 
 
 class TestDataformCreateCompilationResult:
@@ -127,6 +140,7 @@ class TestDataformCreateWorkflowInvocationOperator:
     @mock.patch(HOOK_STR)
     @mock.patch(WORKFLOW_INVOCATION_STR)
     def test_execute(self, workflow_invocation_str, hook_mock):
+        _mock_create_workflow_invocation_result(hook_mock)
         op = DataformCreateWorkflowInvocationOperator(
             task_id="create_workflow_invocation",
             project_id=PROJECT_ID,
@@ -134,7 +148,7 @@ class TestDataformCreateWorkflowInvocationOperator:
             repository_id=REPOSITORY_ID,
             workflow_invocation=WORKFLOW_INVOCATION,
         )
-        workflow_invocation_str.return_value.to_dict.return_value = None
+        workflow_invocation_str.return_value.to_dict.return_value = {"name": "projects/p/locations/r/repositories/repo/workflowInvocations/id"}
         op.execute(context=mock.MagicMock())
 
         hook_mock.return_value.create_workflow_invocation.assert_called_once_with(
@@ -146,6 +160,88 @@ class TestDataformCreateWorkflowInvocationOperator:
             timeout=None,
             metadata=(),
         )
+        hook_mock.return_value.wait_for_workflow_invocation.assert_called_once()
+
+    @mock.patch(HOOK_STR)
+    @mock.patch(WORKFLOW_INVOCATION_STR)
+    def test_execute_asynchronous(self, workflow_invocation_str, hook_mock):
+        _mock_create_workflow_invocation_result(hook_mock)
+        op = DataformCreateWorkflowInvocationOperator(
+            task_id="create_workflow_invocation",
+            project_id=PROJECT_ID,
+            region=REGION,
+            repository_id=REPOSITORY_ID,
+            workflow_invocation=WORKFLOW_INVOCATION,
+            asynchronous=True,
+        )
+        workflow_invocation_str.return_value.to_dict.return_value = {"name": "projects/p/locations/r/repositories/repo/workflowInvocations/id"}
+        op.execute(context=mock.MagicMock())
+
+        hook_mock.return_value.wait_for_workflow_invocation.assert_not_called()
+
+    def test_deferrable_and_asynchronous_conflict(self):
+        with pytest.raises(ValueError, match="Conflict between deferrable and asynchronous"):
+            DataformCreateWorkflowInvocationOperator(
+                task_id="create_workflow_invocation",
+                project_id=PROJECT_ID,
+                region=REGION,
+                repository_id=REPOSITORY_ID,
+                workflow_invocation=WORKFLOW_INVOCATION,
+                deferrable=True,
+                asynchronous=True,
+            )
+
+    @mock.patch(HOOK_STR)
+    @mock.patch(WORKFLOW_INVOCATION_STR)
+    def test_execute_deferrable(self, workflow_invocation_str, hook_mock):
+        _mock_create_workflow_invocation_result(hook_mock)
+        workflow_invocation_str.to_dict.return_value = {
+            "name": f"projects/{PROJECT_ID}/locations/{REGION}/repositories/{REPOSITORY_ID}/workflowInvocations/{WORKFLOW_INVOCATION_ID}"
+        }
+        op = DataformCreateWorkflowInvocationOperator(
+            task_id="create_workflow_invocation",
+            project_id=PROJECT_ID,
+            region=REGION,
+            repository_id=REPOSITORY_ID,
+            workflow_invocation=WORKFLOW_INVOCATION,
+            deferrable=True,
+        )
+
+        with pytest.raises(TaskDeferred) as exc:
+            op.execute(context=mock.MagicMock())
+
+        assert isinstance(exc.value.trigger, DataformWorkflowInvocationStateTrigger)
+        hook_mock.return_value.wait_for_workflow_invocation.assert_not_called()
+
+    @mock.patch(WORKFLOW_INVOCATION_STR)
+    def test_execute_complete_success(self, workflow_invocation_str):
+        workflow_invocation_str.return_value.to_dict.return_value = {"name": "test"}
+        op = DataformCreateWorkflowInvocationOperator(
+            task_id="create_workflow_invocation",
+            project_id=PROJECT_ID,
+            region=REGION,
+            repository_id=REPOSITORY_ID,
+            workflow_invocation=WORKFLOW_INVOCATION,
+            deferrable=True,
+        )
+        op._workflow_invocation_result = {"name": "test"}
+
+        assert op.execute_complete(context=mock.MagicMock(), event={"status": "success", "message": "done"}) == {
+            "name": "test"
+        }
+
+    def test_execute_complete_error_raises_exception(self):
+        op = DataformCreateWorkflowInvocationOperator(
+            task_id="create_workflow_invocation",
+            project_id=PROJECT_ID,
+            region=REGION,
+            repository_id=REPOSITORY_ID,
+            workflow_invocation=WORKFLOW_INVOCATION,
+            deferrable=True,
+        )
+
+        with pytest.raises(AirflowException):
+            op.execute_complete(context=mock.MagicMock(), event={"status": "error", "message": "failed"})
 
 
 class TestDataformGetWorkflowInvocationOperator:

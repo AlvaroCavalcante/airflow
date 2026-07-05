@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from google.api_core.gapic_v1.method import DEFAULT, _MethodDefault
 from google.cloud.dataform_v1beta1 import DataformClient
+from google.cloud.dataform_v1beta1.services.dataform import DataformAsyncClient
 from google.cloud.dataform_v1beta1.types import (
     CompilationResult,
     InstallNpmPackagesResponse,
@@ -32,10 +33,11 @@ from google.cloud.dataform_v1beta1.types import (
 )
 
 from airflow.providers.common.compat.sdk import AirflowException
-from airflow.providers.google.common.hooks.base_google import GoogleBaseHook
+from airflow.providers.google.common.consts import CLIENT_INFO
+from airflow.providers.google.common.hooks.base_google import GoogleBaseAsyncHook, GoogleBaseHook
 
 if TYPE_CHECKING:
-    from google.api_core.retry import Retry
+    from google.api_core.retry import AsyncRetry, Retry
     from google.cloud.dataform_v1beta1.services.dataform.pagers import QueryWorkflowInvocationActionsPager
 
 
@@ -680,3 +682,54 @@ class DataformHook(GoogleBaseHook):
         )
 
         return response
+
+
+class DataformAsyncHook(GoogleBaseAsyncHook):
+    """Asynchronous hook for Google Cloud Dataform APIs."""
+
+    sync_hook_class = DataformHook
+
+    async def get_dataform_client(self) -> DataformAsyncClient:
+        """Retrieve async client library object that allows access to Cloud Dataform service."""
+        sync_hook = await self.get_sync_hook()
+        return DataformAsyncClient(
+            credentials=sync_hook.get_credentials(),
+            client_info=CLIENT_INFO,
+            client_options=sync_hook.get_client_options(),
+        )
+
+    @GoogleBaseHook.fallback_to_default_project_id
+    async def get_workflow_invocation(
+        self,
+        project_id: str,
+        region: str,
+        repository_id: str,
+        workflow_invocation_id: str,
+        retry: AsyncRetry | _MethodDefault = DEFAULT,
+        timeout: float | None = None,
+        metadata: Sequence[tuple[str, str]] = (),
+    ) -> WorkflowInvocation:
+        """
+        Fetch a single WorkflowInvocation.
+
+        :param project_id: Required. The ID of the Google Cloud project that the task belongs to.
+        :param region: Required. The ID of the Google Cloud region that the task belongs to.
+        :param repository_id: Required. The ID of the Dataform repository that the task belongs to.
+        :param workflow_invocation_id: Required. The workflow invocation resource's id.
+        :param retry: Designation of what errors, if any, should be retried.
+        :param timeout: The timeout for this request.
+        :param metadata: Strings which should be sent along with the request as metadata.
+        """
+        client = await self.get_dataform_client()
+        name = (
+            f"projects/{project_id}/locations/{region}/repositories/"
+            f"{repository_id}/workflowInvocations/{workflow_invocation_id}"
+        )
+        return await client.get_workflow_invocation(
+            request={
+                "name": name,
+            },
+            retry=retry,
+            timeout=timeout,
+            metadata=metadata,
+        )

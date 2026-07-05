@@ -188,6 +188,39 @@ with DAG(
     )
     # [END howto_operator_create_workflow_invocation_async]
 
+    # [START howto_operator_create_workflow_invocation_deferrable]
+    create_workflow_invocation_deferrable = DataformCreateWorkflowInvocationOperator(
+        task_id="create-workflow-invocation-deferrable",
+        project_id=PROJECT_ID,
+        region=REGION,
+        repository_id=REPOSITORY_ID,
+        deferrable=True,
+        poll_interval=45,
+        workflow_invocation={
+            "compilation_result": "{{ task_instance.xcom_pull('create-compilation-result')['name'] }}"
+        },
+    )
+    # [END howto_operator_create_workflow_invocation_deferrable]
+
+    # [START howto_operator_create_workflow_invocation_sensor_deferrable]
+    is_workflow_invocation_done_deferrable = DataformWorkflowInvocationStateSensor(
+        task_id="is-workflow-invocation-done-deferrable",
+        project_id=PROJECT_ID,
+        region=REGION,
+        repository_id=REPOSITORY_ID,
+        workflow_invocation_id=(
+            "{{ task_instance.xcom_pull('create-workflow-invocation-async')['name'].split('/')[-1] }}"
+        ),
+        expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+        failure_statuses={
+            WorkflowInvocation.State.CANCELLED,
+            WorkflowInvocation.State.FAILED,
+        },
+        deferrable=True,
+        poll_interval=45,
+    )
+    # [END howto_operator_create_workflow_invocation_sensor_deferrable]
+
     # [START howto_operator_create_workflow_invocation_action_async]
     is_workflow_invocation_action_done = DataformWorkflowInvocationActionStateSensor(
         task_id="is-workflow-invocation-action-done",
@@ -354,6 +387,7 @@ with DAG(
             get_compilation_result,
             create_workflow_invocation,
             create_workflow_invocation_async,
+            create_workflow_invocation_deferrable,
             create_workflow_invocation_for_cancel,
         ]
     )
@@ -362,9 +396,10 @@ with DAG(
         >> [get_workflow_invocation, query_workflow_invocation_actions]
         >> delete_dataset
     )
+    create_workflow_invocation_deferrable >> delete_dataset
     (
         create_workflow_invocation_async
-        >> is_workflow_invocation_done
+        >> [is_workflow_invocation_done, is_workflow_invocation_done_deferrable]
         >> is_workflow_invocation_action_done
         >> delete_dataset
     )

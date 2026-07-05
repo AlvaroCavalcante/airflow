@@ -113,6 +113,31 @@ a sensor
     :end-before: [END howto_operator_create_workflow_invocation_async]
 
 
+Deferrable mode
+---------------
+
+Both :class:`~airflow.providers.google.cloud.operators.dataform.DataformCreateWorkflowInvocationOperator`
+and :class:`~airflow.providers.google.cloud.sensors.dataform.DataformWorkflowInvocationStateSensor`
+support ``deferrable=True``. In deferrable mode, status polling runs on the Airflow triggerer instead
+of occupying a worker slot.
+
+You can create a workflow invocation and wait for completion in a single deferrable operator task:
+
+.. exampleinclude:: /../../google/tests/system/google/cloud/dataform/example_dataform.py
+    :language: python
+    :dedent: 4
+    :start-after: [START howto_operator_create_workflow_invocation_deferrable]
+    :end-before: [END howto_operator_create_workflow_invocation_deferrable]
+
+Alternatively, keep the operator plus sensor pattern and set ``deferrable=True`` on the sensor:
+
+.. exampleinclude:: /../../google/tests/system/google/cloud/dataform/example_dataform.py
+    :language: python
+    :dedent: 4
+    :start-after: [START howto_operator_create_workflow_invocation_sensor_deferrable]
+    :end-before: [END howto_operator_create_workflow_invocation_sensor_deferrable]
+
+
 We also have a sensor
 :class:`~airflow.providers.google.cloud.operators.dataform.DataformWorkflowInvocationActionStateSensor`
 to check the status of a particular action for a workflow invocation triggered asynchronously.

@@ -21,10 +21,14 @@ from __future__ import annotations
 from unittest import mock
 
 import pytest
-from google.cloud.dataform_v1beta1.types import Target, WorkflowInvocationAction
+from google.cloud.dataform_v1beta1.types import Target, WorkflowInvocation, WorkflowInvocationAction
 
-from airflow.providers.common.compat.sdk import AirflowException
-from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationActionStateSensor
+from airflow.providers.common.compat.sdk import AirflowException, TaskDeferred
+from airflow.providers.google.cloud.sensors.dataform import (
+    DataformWorkflowInvocationActionStateSensor,
+    DataformWorkflowInvocationStateSensor,
+)
+from airflow.providers.google.cloud.triggers.dataform import DataformWorkflowInvocationStateTrigger
 
 TEST_TASK_ID = "task_id"
 TEST_PROJECT_ID = "test_project"
@@ -34,6 +38,111 @@ TEST_WORKFLOW_INVOCATION_ID = "test_workflow_invocation_id"
 TEST_TARGET_NAME = "test_target_name"
 TEST_GCP_CONN_ID = "test_gcp_conn_id"
 TEST_IMPERSONATION_CHAIN = ["ACCOUNT_1", "ACCOUNT_2", "ACCOUNT_3"]
+
+
+class TestDataformWorkflowInvocationStateSensor:
+    @pytest.mark.parametrize(
+        ("expected_status", "current_status", "sensor_return"),
+        [
+            (WorkflowInvocation.State.SUCCEEDED, WorkflowInvocation.State.SUCCEEDED, True),
+            (WorkflowInvocation.State.SUCCEEDED, WorkflowInvocation.State.RUNNING, False),
+        ],
+    )
+    @mock.patch("airflow.providers.google.cloud.sensors.dataform.DataformHook")
+    def test_poke(self, mock_hook, expected_status, current_status, sensor_return):
+        workflow_invocation = mock.MagicMock(state=current_status)
+        mock_hook.return_value.get_workflow_invocation.return_value = workflow_invocation
+
+        task = DataformWorkflowInvocationStateSensor(
+            task_id=TEST_TASK_ID,
+            project_id=TEST_PROJECT_ID,
+            region=TEST_REGION,
+            repository_id=TEST_REPOSITORY_ID,
+            workflow_invocation_id=TEST_WORKFLOW_INVOCATION_ID,
+            expected_statuses={expected_status},
+            gcp_conn_id=TEST_GCP_CONN_ID,
+            impersonation_chain=TEST_IMPERSONATION_CHAIN,
+        )
+        results = task.poke(mock.MagicMock())
+
+        assert sensor_return == results
+        mock_hook.return_value.get_workflow_invocation.assert_called_once_with(
+            project_id=TEST_PROJECT_ID,
+            region=TEST_REGION,
+            repository_id=TEST_REPOSITORY_ID,
+            workflow_invocation_id=TEST_WORKFLOW_INVOCATION_ID,
+        )
+
+    @mock.patch("airflow.providers.google.cloud.sensors.dataform.DataformHook")
+    def test_poke_failure_status_raises_exception(self, mock_hook):
+        workflow_invocation = mock.MagicMock(state=WorkflowInvocation.State.CANCELLED)
+        mock_hook.return_value.get_workflow_invocation.return_value = workflow_invocation
+
+        task = DataformWorkflowInvocationStateSensor(
+            task_id=TEST_TASK_ID,
+            project_id=TEST_PROJECT_ID,
+            region=TEST_REGION,
+            repository_id=TEST_REPOSITORY_ID,
+            workflow_invocation_id=TEST_WORKFLOW_INVOCATION_ID,
+            expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+            failure_statuses={WorkflowInvocation.State.CANCELLED},
+            gcp_conn_id=TEST_GCP_CONN_ID,
+            impersonation_chain=TEST_IMPERSONATION_CHAIN,
+        )
+
+        with pytest.raises(AirflowException):
+            task.poke(mock.MagicMock())
+
+    @mock.patch("airflow.providers.google.cloud.sensors.dataform.DataformWorkflowInvocationStateSensor.poke")
+    def test_execute_enters_deferred_state(self, mock_poke):
+        mock_poke.return_value = False
+        task = DataformWorkflowInvocationStateSensor(
+            task_id=TEST_TASK_ID,
+            project_id=TEST_PROJECT_ID,
+            region=TEST_REGION,
+            repository_id=TEST_REPOSITORY_ID,
+            workflow_invocation_id=TEST_WORKFLOW_INVOCATION_ID,
+            expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+            gcp_conn_id=TEST_GCP_CONN_ID,
+            impersonation_chain=TEST_IMPERSONATION_CHAIN,
+            deferrable=True,
+        )
+
+        with pytest.raises(TaskDeferred) as exc:
+            task.execute(None)
+
+        assert isinstance(exc.value.trigger, DataformWorkflowInvocationStateTrigger)
+
+    def test_execute_complete_success(self):
+        task = DataformWorkflowInvocationStateSensor(
+            task_id=TEST_TASK_ID,
+            project_id=TEST_PROJECT_ID,
+            region=TEST_REGION,
+            repository_id=TEST_REPOSITORY_ID,
+            workflow_invocation_id=TEST_WORKFLOW_INVOCATION_ID,
+            expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+            gcp_conn_id=TEST_GCP_CONN_ID,
+            impersonation_chain=TEST_IMPERSONATION_CHAIN,
+            deferrable=True,
+        )
+
+        assert task.execute_complete(context=None, event={"status": "success", "message": "done"}) is True
+
+    def test_execute_complete_error_raises_exception(self):
+        task = DataformWorkflowInvocationStateSensor(
+            task_id=TEST_TASK_ID,
+            project_id=TEST_PROJECT_ID,
+            region=TEST_REGION,
+            repository_id=TEST_REPOSITORY_ID,
+            workflow_invocation_id=TEST_WORKFLOW_INVOCATION_ID,
+            expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+            gcp_conn_id=TEST_GCP_CONN_ID,
+            impersonation_chain=TEST_IMPERSONATION_CHAIN,
+            deferrable=True,
+        )
+
+        with pytest.raises(AirflowException):
+            task.execute_complete(context=None, event={"status": "error", "message": "test error"})
 
 
 class TestDataformWorkflowInvocationActionStateSensor:

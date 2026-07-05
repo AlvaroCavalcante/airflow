@@ -24,7 +24,8 @@ from google.api_core.gapic_v1.method import DEFAULT
 from google.cloud.dataform_v1beta1.types import WorkflowInvocation
 
 from airflow.providers.common.compat.sdk import AirflowException
-from airflow.providers.google.cloud.hooks.dataform import DataformHook
+from airflow.providers.google.cloud.hooks.dataform import DataformAsyncHook, DataformHook
+from airflow.providers.google.common.consts import CLIENT_INFO
 
 from unit.google.cloud.utils.base_gcp_mock import mock_base_gcp_hook_default_project_id
 
@@ -413,4 +414,60 @@ class TestDataformHook:
             retry=DEFAULT,
             timeout=None,
             metadata=(),
+        )
+
+
+class TestDataformAsyncHook:
+    def setup_method(self):
+        with mock.patch(
+            BASE_STRING.format("GoogleBaseHook.__init__"),
+            new=mock_base_gcp_hook_default_project_id,
+        ):
+            self.hook = DataformAsyncHook(
+                gcp_conn_id=GCP_CONN_ID,
+                impersonation_chain=IMPERSONATION_CHAIN,
+            )
+
+    @pytest.mark.asyncio
+    @mock.patch(DATAFORM_STRING.format("DataformAsyncHook.get_dataform_client"))
+    async def test_get_workflow_invocation(self, mock_get_client):
+        mock_client = mock.AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.get_workflow_invocation.return_value = WorkflowInvocation(
+            state=WorkflowInvocation.State.SUCCEEDED
+        )
+
+        result = await self.hook.get_workflow_invocation(
+            project_id=PROJECT_ID,
+            region=REGION,
+            repository_id=REPOSITORY_ID,
+            workflow_invocation_id=WORKFLOW_INVOCATION_ID,
+        )
+
+        assert result.state == WorkflowInvocation.State.SUCCEEDED
+        mock_client.get_workflow_invocation.assert_awaited_once_with(
+            request={
+                "name": (
+                    f"projects/{PROJECT_ID}/locations/{REGION}/repositories/"
+                    f"{REPOSITORY_ID}/workflowInvocations/{WORKFLOW_INVOCATION_ID}"
+                ),
+            },
+            retry=DEFAULT,
+            timeout=None,
+            metadata=(),
+        )
+
+    @pytest.mark.asyncio
+    @mock.patch(DATAFORM_STRING.format("DataformAsyncClient"))
+    @mock.patch(DATAFORM_STRING.format("DataformAsyncHook.get_sync_hook"))
+    async def test_get_dataform_client(self, mock_get_sync_hook, mock_client_class):
+        mock_sync_hook = mock.MagicMock()
+        mock_get_sync_hook.return_value = mock_sync_hook
+
+        await self.hook.get_dataform_client()
+
+        mock_client_class.assert_called_once_with(
+            credentials=mock_sync_hook.get_credentials.return_value,
+            client_info=CLIENT_INFO,
+            client_options=mock_sync_hook.get_client_options.return_value,
         )

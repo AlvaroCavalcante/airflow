@@ -960,6 +960,9 @@ triggers:
   - integration-name: Google Data Fusion
     python-modules:
       - airflow.providers.google.cloud.triggers.datafusion
+  - integration-name: Google Dataform
+    python-modules:
+      - airflow.providers.google.cloud.triggers.dataform
   - integration-name: Google Knowledge Catalog
     python-modules:
       - airflow.providers.google.cloud.triggers.dataplex

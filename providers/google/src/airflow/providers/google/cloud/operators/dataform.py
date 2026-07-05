@@ -42,8 +42,11 @@ from google.cloud.dataform_v1beta1.types import (
     WriteFileResponse,
 )
 
+from airflow.providers.common.compat.sdk import AirflowException, conf
 from airflow.providers.google.cloud.hooks.dataform import DataformHook
 from airflow.providers.google.cloud.operators.cloud_base import GoogleCloudBaseOperator
+from airflow.providers.google.cloud.triggers.dataform import DataformWorkflowInvocationStateTrigger
+from airflow.providers.google.common.consts import GOOGLE_DEFAULT_DEFERRABLE_METHOD_NAME
 
 
 class DataformCreateCompilationResultOperator(GoogleCloudBaseOperator):
@@ -207,7 +210,9 @@ class DataformCreateWorkflowInvocationOperator(GoogleCloudBaseOperator):
     :param asynchronous: Flag to return workflow_invocation_id from the Dataform API.
         This is useful for submitting long-running workflows and
         waiting on them asynchronously using the DataformWorkflowInvocationStateSensor
-    :param wait_time: Number of seconds between checks
+    :param wait_time: Number of seconds between checks when waiting synchronously on the worker
+    :param deferrable: Run operator in the deferrable mode.
+    :param poll_interval: Time (seconds) to wait between status checks in deferrable mode.
     """
 
     template_fields = ("project_id", "region", "repository_id", "workflow_invocation", "impersonation_chain")
@@ -226,6 +231,8 @@ class DataformCreateWorkflowInvocationOperator(GoogleCloudBaseOperator):
         impersonation_chain: str | Sequence[str] | None = None,
         asynchronous: bool = False,
         wait_time: int = 10,
+        deferrable: bool = conf.getboolean("operators", "default_deferrable", fallback=False),
+        poll_interval: int = 10,
         *args,
         **kwargs,
     ) -> None:
@@ -241,6 +248,19 @@ class DataformCreateWorkflowInvocationOperator(GoogleCloudBaseOperator):
         self.impersonation_chain = impersonation_chain
         self.asynchronous = asynchronous
         self.wait_time = wait_time
+        self.deferrable = deferrable
+        self.poll_interval = poll_interval
+        self._workflow_invocation_result: dict | None = None
+        self._validate_deferrable_params()
+
+    def _validate_deferrable_params(self) -> None:
+        if self.deferrable and self.asynchronous:
+            raise ValueError(
+                "Conflict between deferrable and asynchronous parameters "
+                "in DataformCreateWorkflowInvocationOperator. "
+                "Use deferrable=True to create and wait on the triggerer, or asynchronous=True "
+                "to return immediately and wait with a sensor."
+            )
 
     def execute(self, context: Context):
         hook = DataformHook(
@@ -264,6 +284,21 @@ class DataformCreateWorkflowInvocationOperator(GoogleCloudBaseOperator):
             repository_id=self.repository_id,
             workflow_invocation_id=workflow_invocation_id,
         )
+        self._workflow_invocation_result = WorkflowInvocation.to_dict(result)
+        if self.deferrable:
+            self.defer(
+                trigger=DataformWorkflowInvocationStateTrigger(
+                    project_id=self.project_id,
+                    region=self.region,
+                    repository_id=self.repository_id,
+                    workflow_invocation_id=workflow_invocation_id,
+                    expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+                    gcp_conn_id=self.gcp_conn_id,
+                    poll_interval=self.poll_interval,
+                    impersonation_chain=self.impersonation_chain,
+                ),
+                method_name=GOOGLE_DEFAULT_DEFERRABLE_METHOD_NAME,
+            )
         if not self.asynchronous:
             hook.wait_for_workflow_invocation(
                 workflow_invocation_id=workflow_invocation_id,
@@ -273,7 +308,14 @@ class DataformCreateWorkflowInvocationOperator(GoogleCloudBaseOperator):
                 timeout=self.timeout,
                 wait_time=self.wait_time,
             )
-        return WorkflowInvocation.to_dict(result)
+        return self._workflow_invocation_result
+
+    def execute_complete(self, context: Context, event: dict[str, str]) -> dict:
+        """Execute after trigger finishes its work."""
+        if event["status"] == "error":
+            raise AirflowException(event["message"])
+        self.log.info(event["message"])
+        return self._workflow_invocation_result or {}
 
 
 class DataformGetWorkflowInvocationOperator(GoogleCloudBaseOperator):

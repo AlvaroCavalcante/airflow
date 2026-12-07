@@ -17,6 +17,7 @@
 # under the License.
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import shutil
@@ -46,6 +47,31 @@ class HdfsRemoteLogIO(LoggingMixin):  # noqa: D101
 
     processors = ()
 
+    @classmethod
+    def from_config(cls) -> HdfsRemoteLogIO:
+        """Build the remote log IO from Airflow logging configuration."""
+        remote_task_handler_kwargs = conf.getjson("logging", "remote_task_handler_kwargs", fallback={})
+        if not isinstance(remote_task_handler_kwargs, dict):
+            raise ValueError(
+                "logging/remote_task_handler_kwargs must be a JSON object (a python dict), we got "
+                f"{type(remote_task_handler_kwargs)}"
+            )
+        # remote_task_handler_kwargs mixes FileTaskHandler kwargs with IO kwargs; only the
+        # latter belong to this class (same split as airflow_local_settings.py).
+        fth_params = frozenset(inspect.signature(FileTaskHandler.__init__).parameters) - {
+            "self",
+            "base_log_folder",
+        }
+        io_kwargs = {k: v for k, v in remote_task_handler_kwargs.items() if k not in fth_params}
+        return cls(
+            **{
+                "base_log_folder": os.path.expanduser(conf.get_mandatory_value("logging", "base_log_folder")),
+                "remote_base": urlsplit(conf.get_mandatory_value("logging", "remote_base_log_folder")).path,
+                "delete_local_copy": conf.getboolean("logging", "delete_local_logs"),
+            }
+            | io_kwargs,
+        )
+
     def upload(self, path: os.PathLike | str, ti: RuntimeTI | None = None) -> None:
         """Upload the given log path to the remote storage."""
         path = Path(path)
@@ -66,15 +92,32 @@ class HdfsRemoteLogIO(LoggingMixin):  # noqa: D101
         """Returns WebHDFSHook."""
         return WebHDFSHook(webhdfs_conn_id=conf.get("logging", "REMOTE_LOG_CONN_ID"))
 
-    def read(self, relative_path: str, ti: RuntimeTI) -> tuple[LogSourceInfo, LogMessages]:
+    def read(self, relative_path: str, ti: RuntimeTI | None) -> tuple[LogSourceInfo, LogMessages]:
         logs = []
         messages = []
         file_path = os.path.join(self.remote_base, relative_path)
-        if self.hook.check_for_path(file_path):
+        if relative_path.endswith("/"):
+            # Every file under the directory, such as the rotated/ parts of an asset watcher's log.
+            directory = file_path.rstrip("/")
+            paths = sorted(self._list_files(directory)) if self.hook.check_for_path(directory) else []
+            messages.extend(paths)
+            logs = [self.hook.read_file(path).decode("utf-8") for path in paths]
+        elif self.hook.check_for_path(file_path):
             logs.append(self.hook.read_file(file_path).decode("utf-8"))
-        else:
+        if not logs:
             messages.append(f"No logs found on hdfs for ti={ti}")
         return messages, logs
+
+    def _list_files(self, directory: str) -> list[str]:
+        """Return the files in ``directory``, recursing into subdirectories."""
+        files = []
+        for child, status in self.hook.get_conn().list(directory, status=True):
+            path = os.path.join(directory, child)
+            if status.get("type") == "DIRECTORY":
+                files.extend(self._list_files(path))
+            else:
+                files.append(path)
+        return files
 
 
 class HdfsTaskHandler(FileTaskHandler, LoggingMixin):

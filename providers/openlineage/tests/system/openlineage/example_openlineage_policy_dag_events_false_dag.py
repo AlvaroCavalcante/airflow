@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-DAG exercising the OpenLineage emission policy authoring API.
+Dag exercising the OpenLineage emission policy authoring API.
 
-Dag-level ``emit_dag_events=False`` suppresses DAG-run events only; task events
+Dag-level ``emit_dag_events=False`` suppresses Dag run events only; task events
 must remain fully intact (source code, inputs/outputs, ...). The task registers
 hook lineage so the emitted task event carries real inputs/outputs to assert on.
 """
@@ -30,6 +30,7 @@ from airflow import DAG
 from airflow.providers.openlineage.api.emission_policy import extend_global_openlineage_emission_policy
 from airflow.providers.standard.operators.python import PythonOperator
 
+from system.openlineage.constants import DEFAULT_DAGRUN_TIMEOUT
 from system.openlineage.expected_events import get_expected_event_file_path
 from system.openlineage.operator import OpenLineageTestOperator
 
@@ -47,6 +48,7 @@ def _register_hook_lineage():
 DAG_ID = "openlineage_policy_dag_events_false_dag"
 
 with DAG(
+    dagrun_timeout=DEFAULT_DAGRUN_TIMEOUT,
     dag_id=DAG_ID,
     start_date=datetime(2021, 1, 1),
     schedule=None,

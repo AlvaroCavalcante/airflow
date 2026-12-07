@@ -57,7 +57,10 @@ class DataformWorkflowInvocationStateSensor(BaseSensorOperator):
     :param poll_interval: Time (seconds) to wait between two consecutive calls to check the workflow.
     """
 
-    template_fields: Sequence[str] = ("workflow_invocation_id",)
+    template_fields: Sequence[str] = (
+        "workflow_invocation_id",
+        "gcp_conn_id",
+    )
 
     def __init__(
         self,
@@ -172,7 +175,10 @@ class DataformWorkflowInvocationActionStateSensor(BaseSensorOperator):
         account from the list granting this role to the originating account (templated).
     """
 
-    template_fields: Sequence[str] = ("workflow_invocation_id",)
+    template_fields: Sequence[str] = (
+        "workflow_invocation_id",
+        "gcp_conn_id",
+    )
 
     def __init__(
         self,

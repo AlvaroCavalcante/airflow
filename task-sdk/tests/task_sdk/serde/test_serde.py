@@ -26,6 +26,7 @@ from typing import ClassVar
 
 import attr
 import pytest
+from kubernetes.client import models as k8s
 from packaging import version
 from pydantic import BaseModel, create_model
 
@@ -297,7 +298,7 @@ class TestSerDe:
 
     def test_no_serializer(self):
         i = Exception
-        with pytest.raises(TypeError, match="^cannot serialize"):
+        with pytest.raises(TypeError, match="^Cannot serialize"):
             serialize(i)
 
     def test_ser_registered(self):
@@ -334,6 +335,23 @@ class TestSerDe:
 
         d = deserialize(e)
         assert i.x == getattr(d, "x", None)
+
+    def test_kubernetes_pod_with_legacy_values(self):
+        encoded = {
+            CLASSNAME: qualname(k8s.V1Pod),
+            VERSION: 1,
+            DATA: {"metadata": {"name": "foo", "labels": {"a": 1}}},
+        }
+
+        assert deserialize(encoded) == k8s.V1Pod(metadata=k8s.V1ObjectMeta(name="foo", labels={"a": "1"}))
+
+    def test_kubernetes_resource_requirements(self):
+        expected = k8s.V1ResourceRequirements(requests={"cpu": "1"})
+
+        encoded = serialize(expected)
+        assert encoded[DATA] == {"requests": {"cpu": "1"}}
+        assert deserialize(encoded) == expected
+        assert deserialize({**encoded, DATA: {"requests": {"cpu": 1}}}) == expected
 
     @conf_vars(
         {
@@ -523,8 +541,13 @@ class TestSerDe:
                 "__version__": 0,
             }
         )
-        with pytest.raises(TypeError, match="No deserializer"):
+        with pytest.raises(TypeError, match="No deserializer") as exc_info:
             deserialize(data)
+        assert (
+            "It must provide a `deserialize(data, version)` staticmethod (matching how it "
+            "serializes), or be decorated with @dataclass or @attr.define." in str(exc_info.value)
+        )
+        assert "authoring-and-scheduling/serializers.html" in str(exc_info.value)
 
     def test_backwards_compat(self):
         """
@@ -645,6 +668,11 @@ class TestSerDe:
         i = C()
         with pytest.raises(
             TypeError,
-            match="cannot serialize object of type <class 'tests.task_sdk.serde.test_serde.C'>",
-        ):
+            match="Cannot serialize object of type <class 'tests.task_sdk.serde.test_serde.C'>",
+        ) as exc_info:
             serialize(i)
+        assert (
+            "Give it a `serialize()` method and a `deserialize(data, version)` staticmethod, or "
+            "decorate the class with @dataclass or @attr.define." in str(exc_info.value)
+        )
+        assert "authoring-and-scheduling/serializers.html" in str(exc_info.value)

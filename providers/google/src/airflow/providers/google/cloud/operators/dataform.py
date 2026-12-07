@@ -71,7 +71,14 @@ class DataformCreateCompilationResultOperator(GoogleCloudBaseOperator):
         account from the list granting this role to the originating account (templated).
     """
 
-    template_fields = ("project_id", "region", "repository_id", "compilation_result", "impersonation_chain")
+    template_fields: Sequence[str] = (
+        "project_id",
+        "region",
+        "repository_id",
+        "compilation_result",
+        "impersonation_chain",
+        "gcp_conn_id",
+    )
 
     def __init__(
         self,
@@ -137,12 +144,13 @@ class DataformGetCompilationResultOperator(GoogleCloudBaseOperator):
         account from the list granting this role to the originating account (templated).
     """
 
-    template_fields = (
+    template_fields: Sequence[str] = (
         "project_id",
         "region",
         "repository_id",
         "compilation_result_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -215,7 +223,14 @@ class DataformCreateWorkflowInvocationOperator(GoogleCloudBaseOperator):
     :param poll_interval: Time (seconds) to wait between status checks in deferrable mode.
     """
 
-    template_fields = ("project_id", "region", "repository_id", "workflow_invocation", "impersonation_chain")
+    template_fields = (
+        "project_id",
+        "region",
+        "repository_id",
+        "workflow_invocation",
+        "impersonation_chain",
+        "gcp_conn_id",
+    )
     operator_extra_links = (DataformWorkflowInvocationLink(),)
 
     def __init__(
@@ -346,6 +361,7 @@ class DataformGetWorkflowInvocationOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workflow_invocation_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
     operator_extra_links = (DataformWorkflowInvocationLink(),)
 
@@ -426,6 +442,7 @@ class DataformQueryWorkflowInvocationActionsOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workflow_invocation_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
     operator_extra_links = (DataformWorkflowInvocationLink(),)
 
@@ -508,6 +525,7 @@ class DataformCancelWorkflowInvocationOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workflow_invocation_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
     operator_extra_links = (DataformWorkflowInvocationLink(),)
 
@@ -586,6 +604,7 @@ class DataformCreateRepositoryOperator(GoogleCloudBaseOperator):
         "region",
         "repository_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -665,6 +684,7 @@ class DataformDeleteRepositoryOperator(GoogleCloudBaseOperator):
         "region",
         "repository_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -741,6 +761,7 @@ class DataformCreateWorkspaceOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -826,6 +847,7 @@ class DataformDeleteWorkspaceOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -903,6 +925,7 @@ class DataformWriteFileOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -985,6 +1008,7 @@ class DataformMakeDirectoryOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -1066,6 +1090,7 @@ class DataformRemoveFileOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -1145,6 +1170,7 @@ class DataformRemoveDirectoryOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
@@ -1225,6 +1251,7 @@ class DataformInstallNpmPackagesOperator(GoogleCloudBaseOperator):
         "repository_id",
         "workspace_id",
         "impersonation_chain",
+        "gcp_conn_id",
     )
 
     def __init__(
